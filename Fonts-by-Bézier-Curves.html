@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bézier Curves to Fonts</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter+Tight:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a type designer's proofing bench: precise, calm, hands-on
+   IDEA: a foundry glyph editor beside a specimen sheet
+   PICTURE: the live curve / letter canvas, large, with draggable handles
+   COLOUR and TYPE: paper white, ink black, handle blue, construction red, smooth-joint green; Instrument Serif display, Inter Tight text
+   LAYOUT: tabs under the title, canvas left, notes and controls right; stacks under 900px */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#121316);--panel:light-dark(#f4f4f2,#1a1c21);--ink:light-dark(#111114,#ececef);--mute:light-dark(#5f6068,#9c9ea8);
+--line:light-dark(#d8d8dc,#30323a);--grid:light-dark(#efeff2,#1c1e24);
+--blue:light-dark(#2348ff,#8096ff);--red:light-dark(#e0302b,#ff6b5e);--green:light-dark(#0f7d67,#3fd0ad);--amber:light-dark(#b86e00,#f0b04a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Inter Tight",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+header.band{padding-bottom:12px}
+h1{font:400 clamp(34px,5vw,52px)/1.05 "Instrument Serif",Georgia,serif;margin:0 0 8px;text-wrap:balance}
+h1 i{font-style:italic}
+.lede{margin:0;max-width:68ch;color:var(--mute)}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px;border-bottom:1px solid var(--line)}
+nav a{padding:10px 16px;min-height:44px;display:inline-flex;align-items:center;color:var(--mute);text-decoration:none;font-weight:500;border-bottom:2px solid transparent;margin-bottom:-1px}
+nav a[aria-current=true]{color:var(--ink);border-color:var(--ink)}
+nav a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+section.tab{display:none}section.tab.on{display:grid}
+.tab{grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:clamp(16px,2.5vw,36px);padding-top:8px}
+.stage{display:flex;flex-direction:column;gap:12px}
+.fig{position:relative;height:min(72vh,640px);min-height:340px;background:var(--bg);border:1px solid var(--line);border-radius:6px}
+.fig.short{height:120px;min-height:0}
+.fig>canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+aside{display:flex;flex-direction:column;gap:18px}
+h2{font:400 28px/1.1 "Instrument Serif",Georgia,serif;margin:0}
+h3{font-size:13px;font-weight:600;margin:0 0 6px;color:var(--mute)}
+p{margin:0}.note{color:var(--mute);font-size:14px}
+.box{background:var(--panel);border-radius:6px;padding:14px 16px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.on,button:hover{border-color:var(--ink)}
+button.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+label.ck{display:flex;gap:8px;align-items:center;min-height:36px;cursor:pointer}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--ink)}
+input[type=range]{width:100%;accent-color:var(--ink);height:32px}
+.mono,code{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13.5px}
+.eq{display:grid;gap:4px;overflow-x:auto;white-space:pre}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;padding:3px;gap:3px}
+.seg button{border:0;min-height:40px}.seg button.on{background:var(--ink);color:var(--bg)}
+.step{display:grid;gap:6px}.step p{font-size:15px}
+.step .eq{background:var(--panel);border-radius:6px;padding:10px 12px;line-height:1.7}
+.num{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--ink);color:var(--bg);font-size:13px;font-weight:600;margin-right:6px}
+button:disabled{opacity:.45;cursor:default;border-color:var(--line)}
+.kv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;font-size:15px}
+.kv b{font-weight:500;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.key{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px}
+.key span::before{content:"";display:inline-block;width:14px;height:3px;border-radius:2px;background:var(--c);vertical-align:middle;margin-right:6px}
+@media(max-width:900px){.tab{grid-template-columns:minmax(0,1fr)}.fig{height:min(80vw,520px)}}
+</style>
+</head>
+<body>
+<header class="band">
+  <h1>From Bézier curves to <i>letterforms</i></h1>
+  <p class="lede">Every letter on your screen is stored as a few dozen points joined by Bézier curves. Drag the points below to see how a curve is built, then how curves join up into a letter.</p>
+  <nav>
+    <a href="#curve" data-t="curve">1 · One curve</a>
+    <a href="#letter" data-t="letter">2 · Build a letter</a>
+  </nav>
+</header>
+
+<main class="band" style="padding-top:8px">
+<section class="tab" id="t-curve">
+  <div class="stage">
+    <div class="row">
+      <div class="seg" role="group" aria-label="Curve type">
+        <button data-d="2">Quadratic · 3 points</button><button data-d="3">Cubic · 4 points</button>
+      </div>
+      <button id="reset1">Reset points</button>
+    </div>
+    <div class="fig"><canvas id="cv1" aria-label="Bézier curve with draggable control points"></canvas></div>
+    <div class="row">
+      <button id="play" class="pri">Play</button>
+      <div style="flex:1;min-width:180px"><input type="range" id="tSl" min="0" max="1" step="0.001" value="0.5" aria-label="Parameter t"></div>
+      <span class="mono" id="tLbl" style="width:96px;white-space:nowrap">t = 0.500</span>
+    </div>
+    <p class="note" id="degNote"></p>
+  </div>
+  <aside>
+    <div>
+      <h2>Where the formulas come from</h2>
+      <p class="note" style="margin-top:6px">Drag the points. P₀ is the start and the last point is the end. The points in between pull the curve toward them, but the curve doesn't pass through them. The slider <i>t</i> runs from 0 (start) to 1 (end). The blue and green lines on the drawing are the steps below. Everything comes from one idea: cutting a line at a fraction <i>t</i>.</p>
+    </div>
+    <div class="step">
+      <p><span class="num">1</span><b>Cut each line at fraction t.</b> The point a fraction <i>t</i> of the way from P to Q is <span class="mono">(1−t)·P + t·Q</span>. At t = 0 you are at P, at t = 1 you are at Q.</p>
+      <div class="eq mono" id="lv1"></div>
+    </div>
+    <div class="step">
+      <p><span class="num">2</span><b>Cut the new lines again</b>, until one point is left. That point is B(t), on the curve. This repeated cutting is called <b>de Casteljau's algorithm</b>. Substituting the earlier lines into the last one gives B(t) straight from the control points (red line).</p>
+      <div class="eq mono" id="lv2"></div>
+      <p class="note" id="pascal"></p>
+    </div>
+    <div class="step">
+      <p><span class="num">3</span><b>Multiply out and group by powers of t.</b> You get an ordinary polynomial for x and for y. With your points plugged in:</p>
+      <div class="eq mono" id="polyGen"></div>
+      <div class="eq mono" id="polyNum"></div>
+    </div>
+  </aside>
+</section>
+
+<section class="tab" id="t-letter">
+  <div class="stage">
+    <div class="fig"><canvas id="cv2" aria-label="Glyph outline editor"></canvas></div>
+    <div class="fig short"><canvas id="cvS" aria-label="The same outline rendered at several sizes"></canvas></div>
+  </div>
+  <aside>
+    <div>
+      <h2>A letter is a chain of curves</h2>
+      <p class="note" style="margin-top:6px">The outline is a loop of cubic curves joined end to end. Solid dots are <b>anchors</b>, where one curve ends and the next begins. Hollow blue dots are <b>handles</b>, the in-between control points. They set the direction the outline leaves or enters an anchor. Drag anything. Drag an empty spot to move the whole view.</p>
+    </div>
+    <div class="row" id="glyphBtns"></div>
+    <div class="box" style="display:grid;gap:10px">
+      <h3 style="margin:0">Smooth or corner?</h3>
+      <p class="note"><b style="color:var(--green)">● Smooth:</b> the two handles stay in one straight line, so the outline flows through with no bend. Drag one handle and the other swings with it.<br><b style="color:var(--red)">■ Corner:</b> each handle moves on its own, so the outline can turn sharply.</p>
+      <p class="note">Click an anchor to select it, then switch it here (or double-click it). Switching a smooth anchor to a corner bends one handle so the kink shows straight away.</p>
+      <div class="row"><button id="tog" disabled>Select an anchor</button></div>
+    </div>
+    <div class="box" style="display:grid;gap:8px">
+      <label class="ck"><input type="checkbox" id="ctl" checked> Show anchors and handles</label>
+      <div><h3>Zoom (the outline stays sharp at any size)</h3><input type="range" id="zoom" min="1" max="6" step="0.05" value="1" aria-label="Zoom"></div>
+      <div class="row"><button id="resetView">Reset view</button><button id="reset2">Reset letter</button></div>
+    </div>
+    <div class="box kv" id="gStats"></div>
+    <p class="note">These letters use cubic curves, like PostScript and OpenType (CFF) fonts. TrueType fonts use quadratic curves instead, so they need more pieces for the same shape.</p>
+  </aside>
+</section>
+</main>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const C={};
+const probe=document.createElement('span');probe.style.display='none';document.body.appendChild(probe);
+function readColors(){for(const k of['ink','mute','line','grid','blue','red','green','amber','bg','panel']){probe.style.color=`var(--${k})`;C[k]=getComputedStyle(probe).color}}
+readColors();
+const canvases=[];
+function redrawAll(){readColors();for(const s of canvases)if(s.w)s.draw(s)}
+new MutationObserver(redrawAll).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','style']});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',redrawAll);
+function makeCanvas(cv,draw){const ctx=cv.getContext('2d');const st={cv,ctx,w:0,h:0,draw};
+  const ro=new ResizeObserver(()=>{const r=cv.getBoundingClientRect();if(!r.width)return;const d=devicePixelRatio||1;
+    cv.width=Math.round(r.width*d);cv.height=Math.round(r.height*d);ctx.setTransform(d,0,0,d,0,0);st.w=r.width;st.h=r.height;draw(st)});
+  ro.observe(cv);st.ro=ro;canvases.push(st);return st}
+function redraw(st){if(st.w)st.draw(st)}
+function fit(st,b,pad,zoom=1,pan={x:0,y:0}){const s=Math.min((st.w-2*pad)/(b.x1-b.x0),(st.h-2*pad)/(b.y1-b.y0))*zoom;
+  return{s,ox:st.w/2-s*(b.x0+b.x1)/2+pan.x,oy:st.h/2+s*(b.y0+b.y1)/2+pan.y}}
+const S=(v,p)=>[v.ox+p.x*v.s,v.oy-p.y*v.s];
+const W=(v,x,y)=>({x:(x-v.ox)/v.s,y:(v.oy-y)/v.s});
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const binom=(n,k)=>{let r=1;for(let i=1;i<=k;i++)r=r*(n-k+i)/i;return r};
+const bern=(n,i,t)=>binom(n,i)*t**i*(1-t)**(n-i);
+function evalB(P,t){const n=P.length-1;let x=0,y=0;P.forEach((p,i)=>{const b=bern(n,i,t);x+=b*p.x;y+=b*p.y});return{x,y}}
+function deCast(P,t){const L=[P];while(L[L.length-1].length>1){const a=L[L.length-1];L.push(a.slice(1).map((q,i)=>({x:a[i].x+(q.x-a[i].x)*t,y:a[i].y+(q.y-a[i].y)*t})))}return L}
+function dot(ctx,x,y,r,fill,stroke,square){ctx.beginPath();if(square)ctx.rect(x-r,y-r,2*r,2*r);else ctx.arc(x,y,r,0,7);
+  if(fill){ctx.fillStyle=fill;ctx.fill()}if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=2;ctx.stroke()}}
+function polyline(ctx,v,pts){ctx.beginPath();pts.forEach((p,i)=>{const[x,y]=S(v,p);i?ctx.lineTo(x,y):ctx.moveTo(x,y)})}
+function dragger(st,o){const{pick,move,end,dbl}=o;let cur=null;const pos=e=>{const r=st.cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+  st.cv.addEventListener('pointerdown',e=>{const[x,y]=pos(e);cur=pick(x,y,e.pointerType);if(cur){st.cv.setPointerCapture(e.pointerId);st.cv.style.cursor='grabbing';e.preventDefault()}});
+  st.cv.addEventListener('pointermove',e=>{const[x,y]=pos(e);if(cur)move(cur,x,y);else st.cv.style.cursor=o.hover(x,y,e.pointerType)});
+  const up=()=>{if(cur){cur=null;st.cv.style.cursor='grab';end&&end()}};
+  st.cv.addEventListener('pointerup',up);st.cv.addEventListener('pointercancel',up);
+  if(dbl)st.cv.addEventListener('dblclick',e=>{const[x,y]=pos(e);dbl(x,y)})}
+const fmt=(v,d=1)=>(Math.abs(v)<5e-10?0:v).toFixed(d);
+const sub=i=>'₀₁₂₃'[i];
+
+/* ---------- Tab 1: one curve ---------- */
+const DEF={2:[{x:10,y:14},{x:46,y:94},{x:90,y:20}],3:[{x:8,y:12},{x:20,y:88},{x:78,y:94},{x:92,y:16}]};
+const clone=a=>a.map(p=>({...p}));
+let deg=3,PTS={2:clone(DEF[2]),3:clone(DEF[3])},T=0.5,playing=false,last=0;
+const box1={x0:0,x1:100,y0:0,y1:100};
+const lvName=['P','Q','R'];
+const c1=makeCanvas($('#cv1'),st=>{const{ctx,w,h}=st;const P=PTS[deg];ctx.clearRect(0,0,w,h);const v=fit(st,box1,30);st.v=v;
+  ctx.lineWidth=1;ctx.strokeStyle=C.grid;for(let i=0;i<=10;i++){polyline(ctx,v,[{x:i*10,y:0},{x:i*10,y:100}]);ctx.stroke();polyline(ctx,v,[{x:0,y:i*10},{x:100,y:i*10}]);ctx.stroke()}
+  ctx.setLineDash([5,5]);ctx.strokeStyle=C.mute;ctx.lineWidth=1.25;polyline(ctx,v,P);ctx.stroke();ctx.setLineDash([]);
+  const pts=[];for(let i=0;i<=240;i++)pts.push(evalB(P,i/240));
+  ctx.strokeStyle=C.ink;ctx.lineWidth=3.5;ctx.lineCap='round';polyline(ctx,v,pts);ctx.stroke();
+  ctx.strokeStyle=C.red;ctx.globalAlpha=.35;ctx.lineWidth=8;polyline(ctx,v,pts.slice(0,Math.round(T*240)+1));ctx.stroke();ctx.globalAlpha=1;
+  const L=deCast(P,T);ctx.font='500 13px "Inter Tight",sans-serif';
+  {const cols=[null,C.blue,C.green];
+    for(let k=1;k<L.length-1;k++){ctx.strokeStyle=cols[k];ctx.lineWidth=2;polyline(ctx,v,L[k]);ctx.stroke();
+      L[k].forEach((q,i)=>{const[x,y]=S(v,q);dot(ctx,x,y,4.5,cols[k]);ctx.fillStyle=cols[k];ctx.fillText(lvName[k]+sub(i),x-8,y-10)})}}
+  const b=L[L.length-1][0],[bx,by]=S(v,b);dot(ctx,bx,by,7,C.red,C.bg);
+  ctx.font='500 14px "Inter Tight",sans-serif';ctx.fillStyle=C.red;ctx.fillText('B(t)',bx+11,by+18);
+  P.forEach((p,i)=>{const[x,y]=S(v,p);const anchor=i==0||i==P.length-1;dot(ctx,x,y,8,anchor?C.ink:C.bg,anchor?C.bg:C.blue,anchor);
+    ctx.fillStyle=anchor?C.ink:C.blue;ctx.fillText('P'+sub(i),x+12,y+(p.y>50?-12:22))});
+  updateText1()});
+dragger(c1,{pick:(x,y,pt)=>{const v=c1.v;let best=-1,bd=pt==='touch'?28:16;PTS[deg].forEach((p,i)=>{const[sx,sy]=S(v,p);const d=Math.hypot(sx-x,sy-y);if(d<bd){bd=d;best=i}});return best<0?null:{i:best}},
+  hover:function(x,y,pt){return this.pick(x,y,pt)?'grab':'default'},
+  move:(c,x,y)=>{const q=W(c1.v,x,y);PTS[deg][c.i]={x:Math.max(-5,Math.min(105,q.x)),y:Math.max(-5,Math.min(105,q.y))};redraw(c1)}});
+function term(c,s,first){const a=fmt(Math.abs(c));if(first)return(c<0?'−':'')+a+s;return(c<0?' − ':' + ')+a+s}
+const tp=['','t','t²','t³'];
+function updateText1(){const P=PTS[deg],n=deg;
+  $('#tLbl').textContent='t = '+T.toFixed(3);
+  if(n==2){
+    $('#lv1').innerHTML='<span style="color:var(--blue)">Q₀ = (1−t)P₀ + t·P₁</span><span style="color:var(--blue)">Q₁ = (1−t)P₁ + t·P₂</span>';
+    $('#lv2').innerHTML='<span>B(t) = (1−t)Q₀ + t·Q₁</span><span>     = (1−t)[(1−t)P₀ + tP₁] + t[(1−t)P₁ + tP₂]</span><span style="color:var(--red)">     = (1−t)²P₀ + 2t(1−t)P₁ + t²P₂</span>';
+    $('#pascal').textContent='The 2 in front of P₁ appears because P₁ reaches B(t) along two routes (through Q₀ and through Q₁). The numbers 1, 2, 1 are a row of Pascal\'s triangle.';
+    $('#polyGen').innerHTML='<span>x(t) = x₀ + 2(x₁−x₀)t + (x₀−2x₁+x₂)t²</span>';
+  }else{
+    $('#lv1').innerHTML='<span style="color:var(--blue)">Q₀ = (1−t)P₀ + t·P₁</span><span style="color:var(--blue)">Q₁ = (1−t)P₁ + t·P₂</span><span style="color:var(--blue)">Q₂ = (1−t)P₂ + t·P₃</span>';
+    $('#lv2').innerHTML='<span style="color:var(--green)">R₀ = (1−t)Q₀ + t·Q₁</span><span style="color:var(--green)">R₁ = (1−t)Q₁ + t·Q₂</span><span>B(t) = (1−t)R₀ + t·R₁</span><span style="color:var(--red)">     = (1−t)³P₀ + 3t(1−t)²P₁ + 3t²(1−t)P₂ + t³P₃</span>';
+    $('#pascal').textContent='The 3s appear because the middle points reach B(t) along three routes each. The numbers 1, 3, 3, 1 are a row of Pascal\'s triangle.';
+    $('#polyGen').innerHTML='<span>x(t) = x₀ + 3(x₁−x₀)t + 3(x₀−2x₁+x₂)t²</span><span>       + (x₃−3x₂+3x₁−x₀)t³</span>';
+  }
+  $('#polyGen').innerHTML+='<span class="note" style="font-family:inherit">and the same with y in place of x.</span>';
+  const coef=(k,c)=>{let s=0;for(let i=0;i<=k;i++)s+=binom(n,k)*binom(k,i)*((k-i)%2?-1:1)*P[i][c];return s};
+  const line=c=>`${c}(t) = `+[...Array(n+1)].map((_,k)=>term(coef(k,c),tp[k],k==0)).join('');
+  const B=evalB(P,T);
+  $('#polyNum').innerHTML=`<span>${line('x')}</span><span>${line('y')}</span><span style="color:var(--red)">B(${T.toFixed(3)}) = (${fmt(B.x,2)}, ${fmt(B.y,2)})</span>`;
+  $('#degNote').textContent=n==2?'Quadratic: 3 points, a degree-2 polynomial. Only one middle point, so the curve bends one way only. TrueType fonts use these.':'Cubic: 4 points, a degree-3 polynomial. Two middle points let the curve bend two ways, like an S. PostScript and OpenType (CFF) fonts use these.'}
+function setDeg(d){deg=d;document.querySelectorAll('[data-d]').forEach(b=>b.classList.toggle('on',+b.dataset.d===d));redraw(c1)}
+document.querySelectorAll('[data-d]').forEach(b=>b.addEventListener('click',()=>setDeg(+b.dataset.d)));
+$('#tSl').addEventListener('input',e=>{T=+e.target.value;redraw(c1)});
+$('#reset1').addEventListener('click',()=>{PTS[deg]=clone(DEF[deg]);redraw(c1)});
+function tick(ts){if(!playing)return;const dt=last?(ts-last)/1000:0;last=ts;T=(T+dt*0.22)%1;$('#tSl').value=T;redraw(c1);requestAnimationFrame(tick)}
+$('#play').addEventListener('click',e=>{playing=!playing;e.target.textContent=playing?'Pause':'Play';last=0;if(playing)requestAnimationFrame(tick)});
+setDeg(3);
+
+/* ---------- Tab 2: glyph editor ---------- */
+function ellipse(cx,cy,rx,ry){const k=0.5523;return[['M',cx+rx,cy],['C',cx+rx,cy+k*ry,cx+k*rx,cy+ry,cx,cy+ry],['C',cx-k*rx,cy+ry,cx-rx,cy+k*ry,cx-rx,cy],
+  ['C',cx-rx,cy-k*ry,cx-k*rx,cy-ry,cx,cy-ry],['C',cx+k*rx,cy-ry,cx+rx,cy-k*ry,cx+rx,cy],['Z']]}
+const GLYPHS={
+  S:[['M',492,600],['C',452,690,365,720,268,720],['C',135,720,48,640,48,528],['C',48,420,130,370,270,318],['C',354,287,395,250,395,190],
+     ['C',395,120,335,88,255,88],['C',170,88,115,130,98,190],['L',18,160],['C',40,60,140,0,258,0],['C',410,0,490,90,490,200],
+     ['C',490,320,400,375,290,405],['C',215,425,142,465,142,535],['C',142,600,195,632,268,632],['C',340,632,380,600,398,560],['Z']],
+  D:[['M',80,0],['L',80,700],['L',280,700],['C',480,700,580,560,580,350],['C',580,140,480,0,280,0],['Z'],
+     ['M',172,92],['L',270,92],['C',418,92,486,200,486,350],['C',486,500,418,608,270,608],['L',172,608],['Z']],
+  O:[...ellipse(300,350,270,365),...ellipse(300,350,172,272)],
+  e:[['M',448,128],['C',405,40,340,-10,262,-10],['C',125,-10,40,95,40,250],['C',40,410,135,510,265,510],['C',400,510,480,410,480,235],
+     ['L',132,235],['C',140,135,195,72,270,72],['C',325,72,360,100,380,140],['Z'],
+     ['M',134,312],['L',388,312],['C',378,392,332,435,263,435],['C',194,435,146,392,134,312],['Z']]};
+function isSmooth(n){if(!n.in||!n.out)return false;const a={x:n.p.x-n.in.x,y:n.p.y-n.in.y},b={x:n.out.x-n.p.x,y:n.out.y-n.p.y};
+  const la=Math.hypot(a.x,a.y),lb=Math.hypot(b.x,b.y);if(!la||!lb)return false;return Math.abs(a.x*b.y-a.y*b.x)/(la*lb)<0.035&&(a.x*b.x+a.y*b.y)>0}
+function parse(cmds){const cs=[];let cur=null;
+  for(const[k,...a]of cmds){
+    if(k==='M'){cur=[{p:{x:a[0],y:a[1]},in:null,out:null}];cs.push(cur)}
+    else if(k==='L')cur.push({p:{x:a[0],y:a[1]},in:null,out:null});
+    else if(k==='C'){cur[cur.length-1].out={x:a[0],y:a[1]};cur.push({p:{x:a[4],y:a[5]},in:{x:a[2],y:a[3]},out:null})}
+    else if(k==='Z'){const f=cur[0],l=cur[cur.length-1];if(cur.length>1&&dist(f.p,l.p)<1e-6){f.in=l.in;cur.pop()}}}
+  for(const ct of cs)for(const n of ct)n.smooth=isSmooth(n);return cs}
+const state={};let gk='S',sel=null,zoom=1,pan={x:0,y:0};for(const k in GLYPHS)state[k]=parse(GLYPHS[k]);
+const gBox={x0:-40,x1:640,y0:-70,y1:790};
+function segs(ct){return ct.map((a,i)=>{const b=ct[(i+1)%ct.length];return a.out&&b.in?[a.p,a.out,b.in,b.p]:[a.p,b.p]})}
+function glyphPath(v){const path=new Path2D();for(const ct of state[gk]){let first=true;
+  for(const sg of segs(ct)){const n=sg.length==4?40:1;for(let i=first?0:1;i<=n;i++){const q=sg.length==4?evalB(sg,i/n):(i?sg[1]:sg[0]);const[x,y]=S(v,q);first?path.moveTo(x,y):path.lineTo(x,y);first=false}}path.closePath()}return path}
+const c2=makeCanvas($('#cv2'),st=>{const{ctx,w,h}=st;ctx.clearRect(0,0,w,h);const v=fit(st,gBox,24,zoom,pan);st.v=v;const ctl=$('#ctl').checked;
+  ctx.font='12px "Inter Tight",sans-serif';
+  for(const[y,l]of[[0,'baseline'],[500,'x-height'],[700,'cap height']]){const[,sy]=S(v,{x:0,y});ctx.strokeStyle=C.line;ctx.lineWidth=1;ctx.setLineDash(y?[4,4]:[]);ctx.beginPath();ctx.moveTo(0,sy);ctx.lineTo(w,sy);ctx.stroke();ctx.setLineDash([]);ctx.fillStyle=C.mute;ctx.fillText(l,8,sy-6)}
+  const path=glyphPath(v);
+  ctx.fillStyle=C.ink;ctx.globalAlpha=ctl?.12:1;ctx.fill(path,'evenodd');ctx.globalAlpha=1;
+  if(!ctl){gStats();redraw(cS);return}
+  ctx.strokeStyle=C.ink;ctx.lineWidth=2;ctx.stroke(path);
+  for(const ct of state[gk])for(const n of ct){const[px,py]=S(v,n.p);ctx.strokeStyle=C.blue;ctx.lineWidth=1.25;
+    for(const k of['in','out'])if(n[k]){const[hx,hy]=S(v,n[k]);ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(hx,hy);ctx.stroke()}}
+  for(const ct of state[gk])for(const n of ct){for(const k of['in','out'])if(n[k]){const[hx,hy]=S(v,n[k]);dot(ctx,hx,hy,5,C.bg,C.blue)}
+    const[px,py]=S(v,n.p);if(n===sel){ctx.beginPath();ctx.arc(px,py,13,0,7);ctx.strokeStyle=C.amber;ctx.lineWidth=2.5;ctx.stroke()}
+    dot(ctx,px,py,6.5,n.smooth?C.green:C.red,C.bg,!n.smooth)}
+  gStats();redraw(cS)});
+function hit(x,y,pt){if(!$('#ctl').checked)return null;const v=c2.v,r=pt==='touch'?26:13;let best=null,bd=r;
+  for(const ct of state[gk])for(const n of ct)for(const k of['in','out','p']){if(!n[k])continue;const[sx,sy]=S(v,n[k]);const d=Math.hypot(sx-x,sy-y)-(k==='p'?1:0);if(d<bd){bd=d;best={n,k}}}return best}
+function setSel(n){sel=n;const b=$('#tog');
+  if(!n){b.disabled=true;b.textContent='Select an anchor'}
+  else if(!n.in||!n.out){b.disabled=true;b.textContent='Straight-line anchor: always a corner'}
+  else{b.disabled=false;b.textContent=n.smooth?'Make this a corner':'Make this smooth'}}
+function rot(n,k,ang){const dx=n[k].x-n.p.x,dy=n[k].y-n.p.y,c=Math.cos(ang),s=Math.sin(ang);n[k]={x:n.p.x+dx*c-dy*s,y:n.p.y+dx*s+dy*c}}
+function toggle(n){if(!n||!n.in||!n.out)return;
+  if(n.smooth){n.smooth=false;rot(n,'out',0.75)}
+  else{n.smooth=true;const L=dist(n.out,n.p),dl=dist(n.in,n.p)||1;n.out={x:n.p.x+(n.p.x-n.in.x)/dl*L,y:n.p.y+(n.p.y-n.in.y)/dl*L}}
+  setSel(n);redraw(c2)}
+dragger(c2,{pick:(x,y,pt)=>{const h=hit(x,y,pt);if(h){if(h.k==='p')setSel(h.n);return h}setSel(null);redraw(c2);return{pan:true,sx:x,sy:y,px:pan.x,py:pan.y}},
+  hover:(x,y,pt)=>hit(x,y,pt)?'pointer':'grab',
+  move:(c,x,y)=>{if(c.pan){pan={x:c.px+x-c.sx,y:c.py+y-c.sy};redraw(c2);return}
+    const{n,k}=c,q=W(c2.v,x,y);
+    if(k==='p'){const dx=q.x-n.p.x,dy=q.y-n.p.y;for(const kk of['p','in','out'])if(n[kk]){n[kk].x+=dx;n[kk].y+=dy}}
+    else{n[k]=q;const o=k==='in'?'out':'in';
+      if(n.smooth&&n[o]){const L=dist(n[o],n.p),dl=dist(q,n.p)||1;n[o]={x:n.p.x+(n.p.x-q.x)/dl*L,y:n.p.y+(n.p.y-q.y)/dl*L}}}
+    redraw(c2)},
+  dbl:(x,y)=>{const h=hit(x,y);if(h&&h.k==='p')toggle(h.n)}});
+$('#tog').addEventListener('click',()=>toggle(sel));
+function gStats(){let cub=0,lin=0,nums=0,sm=0,an=0;for(const ct of state[gk]){for(const sg of segs(ct))sg.length==4?cub++:lin++;for(const n of ct){an++;nums+=2+(n.in?2:0)+(n.out?2:0);if(n.smooth)sm++}}
+  $('#gStats').innerHTML=`<span>Curve pieces</span><b>${cub}</b><span>Straight pieces</span><b>${lin}</b><span>Anchors: smooth / corner</span><b>${sm} / ${an-sm}</b><span>Numbers stored for this letter</span><b>${nums}</b><span>Same letter as a 256×256 image</span><b>65,536 pixels</b>`}
+const cS=makeCanvas($('#cvS'),st=>{const{ctx,w,h}=st;ctx.clearRect(0,0,w,h);const sizes=[10,18,32,56,84].filter((s,i)=>i<3||w>420);
+  let x=16;ctx.font='12px "Inter Tight",sans-serif';
+  for(const sz of sizes){const s=sz/700;const v={s,ox:x,oy:h-26};ctx.fillStyle=C.ink;ctx.fill(glyphPath(v),'evenodd');ctx.fillStyle=C.mute;ctx.fillText(sz+'px',x,h-8);x+=sz*0.95+34}});
+$('#glyphBtns').innerHTML=Object.keys(GLYPHS).map(k=>`<button data-g="${k}" style="font:400 24px 'Instrument Serif',serif;min-width:52px">${k}</button>`).join('');
+function setGlyph(k){gk=k;setSel(null);document.querySelectorAll('[data-g]').forEach(b=>b.classList.toggle('on',b.dataset.g===k));redraw(c2)}
+$('#glyphBtns').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(b)setGlyph(b.dataset.g)});
+$('#ctl').addEventListener('input',()=>{setSel(null);redraw(c2)});
+$('#zoom').addEventListener('input',e=>{const z=+e.target.value;pan={x:pan.x*z/zoom,y:pan.y*z/zoom};zoom=z;redraw(c2)});
+$('#resetView').addEventListener('click',()=>{zoom=1;pan={x:0,y:0};$('#zoom').value=1;redraw(c2)});
+$('#reset2').addEventListener('click',()=>{state[gk]=parse(GLYPHS[gk]);setSel(null);redraw(c2)});
+setGlyph('S');
+
+/* ---------- tabs ---------- */
+function show(){const t=location.hash.slice(1)==='letter'?'letter':'curve';
+  document.querySelectorAll('section.tab').forEach(s=>s.classList.toggle('on',s.id==='t-'+t));
+  document.querySelectorAll('nav a').forEach(a=>a.setAttribute('aria-current',a.dataset.t===t))}
+addEventListener('hashchange',show);show();
+document.fonts&&document.fonts.ready.then(redrawAll);
+}
+</script>
+</body>
+</html>
